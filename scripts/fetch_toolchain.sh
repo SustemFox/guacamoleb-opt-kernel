@@ -163,8 +163,21 @@ if ! curl -L --fail --retry 3 --retry-delay 5 --max-time 3600 -s "$url" -o "$TMP
 fi
 log "размер архива: $(stat -c%s "$TMP/c.tar.gz" 2>/dev/null) байт"
 
+# googlesource +archive отдаёт обрывки: проверяем gzip-целостность и
+# при бите перекачиваем до 3 раз, прежде чем сдаться.
+tar_ok=0
+for attempt in 1 2 3; do
+  if gzip -t "$TMP/c.tar.gz" 2>/dev/null; then tar_ok=1; break; fi
+  log "архив битый (попытка $attempt/3), перекачиваю..."
+  sleep 10
+  curl -L --fail --retry 3 --retry-delay 5 --max-time 3600 -s "$url" -o "$TMP/c.tar.gz" || true
+done
+if [ "$tar_ok" != 1 ]; then
+  echo "::error::архив не распаковался после 3 попыток" >&2
+  exit 1
+fi
 if ! tar xzf "$TMP/c.tar.gz" -C "$TMP" 2>/dev/null; then
-  echo "::error::архив не распаковался" >&2
+  echo "::error::архив gzip-ok, но tar не распаковался" >&2
   exit 1
 fi
 found=$(find "$TMP" -maxdepth 3 -name clang -type f -path '*/bin/clang' | head -1 || true)
