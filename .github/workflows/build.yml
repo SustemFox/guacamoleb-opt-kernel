@@ -1,12 +1,12 @@
-name: guacamoleb 24 stock reference
+name: guacamoleb 24 latest (freezer fix verified)
 
 on:
   push:
-    branches: [stock-ref]
+    branches: [stock-ref, lineage-latest]
   workflow_dispatch:
 
 concurrency:
-  group: stock-ref
+  group: lineage-latest
   cancel-in-progress: true
 
 env:
@@ -69,6 +69,33 @@ jobs:
           git log --oneline -1
           git config user.name ci
           git config user.email ci@localhost
+      - name: Verify ptrace_stop freezer fix
+        working-directory: ${{ env.KERNEL_DIR }}
+        run: |
+          set -euo pipefail
+          echo "kernel HEAD: $(git rev-parse HEAD)"
+          python3 - <<'PY'
+          import re, sys
+          path = 'kernel/signal.c'
+          src = open(path, encoding='utf-8', errors='replace').read()
+          m = re.search(r'static void ptrace_stop\s*\(', src)
+          if not m:
+              print('::error::ptrace_stop() not found in ' + path)
+              sys.exit(1)
+          body = src[m.start():]
+          end = re.search(r'\n\}\n', body)
+          fn = body[:end.end()] if end else body
+          enter = fn.find('cgroup_enter_frozen();')
+          sched = fn.find('freezable_schedule();')
+          if enter < 0 or sched < 0:
+              print('::error::ptrace_stop() lacks cgroup_enter_frozen()/freezable_schedule()')
+              sys.exit(1)
+          after = fn[sched:]
+          if 'cgroup_leave_frozen(true)' not in after:
+              print('::error::cgroup_leave_frozen(true) missing after freezable_schedule() in ptrace_stop()')
+              sys.exit(1)
+          print('::notice::ptrace_stop freezer fix present (cgroup_leave_frozen(true))')
+          PY
       - name: Cache toolchains
         uses: actions/cache@v4
         with:
